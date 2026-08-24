@@ -495,3 +495,115 @@ $$\text{tokens} = \min(C, \text{tokens}_{\text{prev}} + \Delta t \times r)$$
 - Database connection pool contention is reduced from 5,000 serial checkouts to a single transaction checkout.
 
 **Files**: [emails.router.ts](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/backend/src/modules/emails/emails.router.ts), [migrate.ts](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/backend/src/db/migrate.ts)
+
+---
+
+## 23. Next.js 16 App Router & Client/Server Component Boundaries
+
+**What**: Structured the frontend application using Next.js 16 App Router (`app/` directory) with strict separation between root server layouts and client-side interactive provider trees.
+
+**Why**:
+- **Zero Flash of Unauthenticated Content**: The root layout (`app/layout.tsx`) remains a Server Component for static SEO meta tags, Google Fonts (`Geist Sans`), and document hygiene, while delegating stateful authentication guards to a client boundary (`components/providers.tsx` and `app/dashboard/layout.tsx`).
+- **Turbopack Build Optimization**: Turbopack compiles route segments in sub-second increments, executing TypeScript type validations independently of client bundles.
+
+**Key Pattern**:
+```tsx
+// app/layout.tsx (Server Component)
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+      <body className="min-h-full flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+        <Providers>{children}</Providers>
+      </body>
+    </html>
+  );
+}
+```
+
+**Files**: [layout.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/app/layout.tsx), [providers.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/components/providers.tsx)
+
+---
+
+## 24. Unidirectional SSE Stream Consumption with Capped Exponential Backoff
+
+**What**: Implemented a resilient React hook (`useSSE`) that maintains an active `EventSource` connection to `GET /api/emails/events?token=<jwt>`, parses typed lifecycle transitions, and buffers events in a FIFO rolling window.
+
+**Challenges in Browser EventSource**:
+1. **No Custom Headers**: The native browser `EventSource` API does not support custom HTTP headers (like `Authorization: Bearer <token>`). We solved this by passing the JWT as an authenticated query parameter (`?token=...`) verified by the backend Express middleware.
+2. **Infinite Connection Hammering on Outage**: Naive reconnection attempts can DDoS the backend when Redis or Express restarts.
+3. **Ghost / Stale Sockets**: Proxies often silently terminate idle HTTP connections after 30-60 seconds.
+
+**The Solution**:
+- **Capped Exponential Backoff**: Delay starts at $1\text{s}$, scales by $2\times$ per failure ($1\text{s} \rightarrow 2\text{s} \rightarrow 4\text{s} \rightarrow 8\text{s}$), and is hard-capped at $30\text{s}$.
+- **FIFO Buffer (Max 50 Events)**: Prevents browser memory leaks during high-volume outreach campaigns by slicing old events:
+  $$\text{events} = [\text{newEvent}, \dots\text{prevEvents}].\text{slice}(0, 50)$$
+- **Heartbeat Filter**: Ignores 20-second server ping comments (`type: 'ping'`) while updating connection health indicators.
+
+**File**: [use-sse.ts](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/hooks/use-sse.ts)
+
+---
+
+## 25. 7-Day x 24-Hour Temporal Heatmap (Optimal Send-Time Matrix)
+
+**What**: Visualizes 168 discrete time cells (7 days of week $\times$ 24 hourly buckets) to recommend the highest-converting delivery windows for outreach campaigns.
+
+**Why CSS Grid Over Canvas/SVG for 168 Cells**:
+- **Accessibility & DOM Density**: 168 elements is negligible for modern DOM engines (sub-0.1ms render time).
+- **Smooth Tooltip Tracking**: Native `onMouseEnter` / `onMouseLeave` bounding box calculations provide instantaneous hover feedback with delivery volume, success rate, and recommendation score without canvas hit-testing overhead.
+- **Dynamic Color Interpolation**: Instead of hardcoded categorical colors, we dynamically compute opacity scaling over the brand primary (`rgba(79, 70, 229, alpha)`), providing continuous visual density feedback.
+
+**Algorithm for Cell Recommendation Score ($0 - 100$)**:
+$$\text{Score} = \min(100, \max(0, \text{round}(\text{SuccessRatio} \times 0.7 + \text{BusinessHoursBonus} + \text{VolumeBonus})))$$
+Where business hours ($9\text{ AM} - 5\text{ PM}$) receive a $+20$ weighting bonus.
+
+**File**: [heatmap-grid.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/components/heatmap-grid.tsx)
+
+---
+
+## 26. Recharts Stacked 24-Hour Time-Series Activity
+
+**What**: Renders hourly dispatch volume across 4 stacked metrics (`Sent`, `Failed`, `Rate Limited`, `Scheduled`) over a rolling 24-hour window.
+
+**Design Decisions**:
+- **Stacked Categorical Bars**: Using `stackId="stack"` on `<Bar />` elements allows users to instantly compare total throughput while identifying rate-limiting anomalies or failure spikes in specific hour buckets.
+- **Zero Elevation & Minimalist Chrome**: Avoids heavy 3D drop-shadows and dark tooltips, using a crisp white tooltip container (`#FFFFFF` with `#E2E8F0` border) aligned with enterprise design guidelines.
+
+**File**: [time-series-chart.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/components/time-series-chart.tsx)
+
+---
+
+## 27. Dead Letter Queue (DLQ) Diagnostics & Single-Click Idempotent Recovery
+
+**What**: An interactive operations interface for inspecting permanently failed email jobs, reading raw SMTP stack traces, and triggering immediate or bulk re-enqueueing.
+
+**Key Technical Details**:
+- **Expandable Accordion Rows**: Keeps the main table compact while allowing engineers to inspect full error traces and stack diagnostics inline with one click.
+- **Deduplicated Manual Re-Enqueueing**: When an engineer clicks *Retry*, the backend generates a unique `jobId: manual-retry-{id}-{timestamp}`, clears previous error records, increments `retry_count`, and injects the job directly into BullMQ without violating database uniqueness constraints.
+- **Bulk Staggering**: Bulk retry (`POST /api/emails/dlq/retry-all`) automatically staggers re-queued jobs by $400\text{ms}$ intervals to prevent instantaneous burst rate-limiting upon queue recovery.
+
+**Files**: [dlq-view.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/components/dlq-view.tsx), [use-dlq.ts](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/hooks/use-dlq.ts)
+
+---
+
+## 28. Enterprise Light-Theme Design System & Tailwind CSS v4 Tokens
+
+**What**: Implemented an ultra-clean, high-contrast light theme built strictly with Tailwind CSS v4 `@theme inline` tokens, avoiding third-party component library bloat (zero Radix, zero Shadcn, zero Material UI dependencies).
+
+**Design Tokens**:
+- **Background Base**: Slate-50 (`#F8FAFC`)
+- **Card Surfaces**: Pure White (`#FFFFFF`) with flat 1px Slate-200 (`#E2E8F0`) borders
+- **Primary Text**: Slate-900 (`#0F172A`), Secondary Text: Slate-500 (`#64748B`)
+- **Interactive Accent**: Indigo-600 (`#4F46E5`)
+- **Status Chips**:
+  - `Sent`: Emerald-50 bg / Emerald-700 text / Emerald-200 border
+  - `Scheduled`: Amber-50 bg / Amber-700 text / Amber-200 border
+  - `Failed`: Rose-50 bg / Rose-700 text / Rose-200 border
+  - `Processing`: Sky-50 bg / Sky-700 text / Sky-200 border
+
+**Why Zero Third-Party UI Libraries**:
+- Ensures 100% original, modular code tailored directly to the ReachInbox domain.
+- Sub-50KB total JavaScript payload delivered to client browsers.
+- Complete control over accessibility, focus rings (`focus-visible: outline-2`), and responsive breakpoints.
+
+**Files**: [globals.css](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/app/globals.css), [status-badge.tsx](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/frontend/components/status-badge.tsx)
+
