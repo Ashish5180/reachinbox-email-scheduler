@@ -49,6 +49,12 @@ export const provisionEtherealTestIdentity = async (): Promise<ProvisionedEthere
       user: generatedAccount.user,
       pass: generatedAccount.pass,
     },
+    connectionTimeout: 20000, // 20s timeout to allow cloud container handshakes
+    greetingTimeout: 20000,
+    socketTimeout: 30000,
+    tls: {
+      rejectUnauthorized: false,
+    },
   });
 
   return {
@@ -62,8 +68,6 @@ export const provisionEtherealTestIdentity = async (): Promise<ProvisionedEthere
     },
   };
 };
-
-
 
 /**
  * Instantiates a configured nodemailer transport instance for custom credentials.
@@ -81,6 +85,12 @@ export const buildNodemailerTransport = (smtpConfig: SmtpTransportCredentials): 
     pool: true,
     maxConnections: 5,
     maxMessages: 100,
+    connectionTimeout: 20000, // 20s connection timeout for cloud reliability
+    greetingTimeout: 20000,
+    socketTimeout: 30000,
+    tls: {
+      rejectUnauthorized: false,
+    },
   });
 };
 
