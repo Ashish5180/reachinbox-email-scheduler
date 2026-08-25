@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import type { Job } from 'bullmq';
 import { executeDatabaseQuery } from '../../config/database.js';
-import { resolveCachedSenderTransporter } from '../../config/mailer.js';
+import { resolveCachedSenderTransporter, invalidateCachedSenderTransporter } from '../../config/mailer.js';
 import adaptiveRateLimiter from './rateLimiter.js';
 import emailDispatchQueue from './queue.js';
 import telemetryEventBus from '../events/eventBus.js';
@@ -201,6 +201,9 @@ export const executeEmailDispatchJob = async (job: Job<EmailDispatchPayload>) =>
       errorMessage.toLowerCase().includes('rate limit') ||
       errorMessage.includes('ETIMEDOUT') ||
       errorMessage.includes('ECONNRESET');
+
+    // Invalidate cached transporter so retry uses a fresh socket
+    invalidateCachedSenderTransporter(senderId);
 
     if (isSmtpRateLimitSignal) {
       await adaptiveRateLimiter.recordSmtpThrottlePenalty(senderId, {

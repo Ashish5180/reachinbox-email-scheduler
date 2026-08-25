@@ -28,12 +28,15 @@ export interface ProvisionedEtherealSandbox {
 
 /**
  * In-memory Transporter Cache
- *
- * Caching avoids re-creating TCP/TLS connections for every email dispatch.
- * Without this, each job in the BullMQ worker would negotiate a fresh TLS
- * handshake (~200ms per connection), which compounds at scale.
  */
 const activeTransporterRegistry = new Map<string, Mail>();
+
+/**
+ * Removes a transporter from cache if a connection error occurs so retries get a fresh connection.
+ */
+export const invalidateCachedSenderTransporter = (senderId: string): void => {
+  activeTransporterRegistry.delete(senderId);
+};
 
 /**
  * Auto-provisions a disposable Ethereal test inbox for development and evaluation.
@@ -49,9 +52,9 @@ export const provisionEtherealTestIdentity = async (): Promise<ProvisionedEthere
       user: generatedAccount.user,
       pass: generatedAccount.pass,
     },
-    connectionTimeout: 20000, // 20s timeout to allow cloud container handshakes
-    greetingTimeout: 20000,
-    socketTimeout: 30000,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
     tls: {
       rejectUnauthorized: false,
     },
@@ -73,28 +76,23 @@ export const provisionEtherealTestIdentity = async (): Promise<ProvisionedEthere
  * Instantiates a configured nodemailer transport instance for custom credentials.
  */
 export const buildNodemailerTransport = (smtpConfig: SmtpTransportCredentials): Mail => {
+  const portNumber = Number(smtpConfig.port) || 587;
   return nodemailer.createTransport({
     host: smtpConfig.host,
-    port: smtpConfig.port,
-    secure: smtpConfig.port === 465,
+    port: portNumber,
+    secure: portNumber === 465,
     auth: {
       user: smtpConfig.user,
       pass: smtpConfig.pass,
     },
-    // Pool connections to minimize TCP handshake latency
-    pool: true,
-    maxConnections: 5,
-    maxMessages: 100,
-    connectionTimeout: 20000, // 20s connection timeout for cloud reliability
-    greetingTimeout: 20000,
-    socketTimeout: 30000,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
     tls: {
       rejectUnauthorized: false,
     },
   });
 };
-
-
 
 /**
  * Resolves an active transporter from the cache or builds and stores a new one.
