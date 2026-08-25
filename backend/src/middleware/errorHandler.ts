@@ -2,10 +2,11 @@ import type { Request, Response, NextFunction } from 'express';
 import systemConfig from '../config/index.js';
 
 /**
- * Enterprise Centralized Error Handler Middleware
+ * Global Error Handler Middleware
  *
- * Catches unhandled asynchronous rejections, formats uniform error envelopes,
- * and masks internal infrastructure stack traces in production environments.
+ * Express 5 requires the 4-parameter signature to recognize this as error
+ * middleware. Stack traces are included in dev mode but stripped in production
+ * to avoid leaking internal paths or DB schema details to API consumers.
  */
 export const centralizedErrorHandler = (
   error: any,

@@ -28,7 +28,10 @@ export interface ProvisionedEtherealSandbox {
 
 /**
  * In-memory Transporter Cache
- * Prevents redundant socket overhead by caching established Mailer Transporters per sender ID.
+ *
+ * Caching avoids re-creating TCP/TLS connections for every email dispatch.
+ * Without this, each job in the BullMQ worker would negotiate a fresh TLS
+ * handshake (~200ms per connection), which compounds at scale.
  */
 const activeTransporterRegistry = new Map<string, Mail>();
 
@@ -60,7 +63,7 @@ export const provisionEtherealTestIdentity = async (): Promise<ProvisionedEthere
   };
 };
 
-export const createEtherealAccount = provisionEtherealTestIdentity;
+
 
 /**
  * Instantiates a configured nodemailer transport instance for custom credentials.
@@ -81,7 +84,7 @@ export const buildNodemailerTransport = (smtpConfig: SmtpTransportCredentials): 
   });
 };
 
-export const createTransporter = buildNodemailerTransport;
+
 
 /**
  * Resolves an active transporter from the cache or builds and stores a new one.
@@ -98,4 +101,4 @@ export const resolveCachedSenderTransporter = (
   return freshTransporter;
 };
 
-export const getTransporter = resolveCachedSenderTransporter;
+

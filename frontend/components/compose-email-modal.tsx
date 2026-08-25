@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * ComposeEmailModal -- Enterprise campaign composer overlay.
+ * ComposeEmailModal -- Campaign composer overlay.
  *
  * Capabilities:
  * - Sender mailbox selector (fetches registered senders + custom entry)
@@ -12,14 +12,15 @@
  */
 
 import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
-import { X, Send, Loader2, Upload, Sparkles, Check } from 'lucide-react';
+import { X, Send, Loader2, Upload, Layers, Check } from 'lucide-react';
 import { useScheduleEmails } from '@/hooks/use-emails';
 import { useSenders } from '@/hooks/use-senders';
+import type { CampaignSuccessDetails } from '@/components/campaign-success-modal';
 
 interface ComposeEmailModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (details: CampaignSuccessDetails) => void;
 }
 
 export default function ComposeEmailModal({
@@ -139,17 +140,26 @@ export default function ComposeEmailModal({
       return;
     }
 
+    const startTimestamp = new Date(startTime).toISOString();
+
     const result = await scheduleEmails({
       senderEmail: resolvedSender.trim(),
       subject: subject.trim(),
       body: body.trim(),
       leads: leadsList,
-      startTime: new Date(startTime).toISOString(),
+      startTime: startTimestamp,
       delayBetweenEmails,
       hourlyLimit,
     });
 
     if (result) {
+      const details: CampaignSuccessDetails = {
+        totalLeads: leadsList.length,
+        delayBetweenEmails,
+        hourlyLimit,
+        startTime: startTimestamp,
+        senderEmail: resolvedSender.trim(),
+      };
       setSenderEmail('');
       setSubject('');
       setBody('');
@@ -157,8 +167,8 @@ export default function ComposeEmailModal({
       setStartTime('');
       setDelayBetweenEmails(2);
       setHourlyLimit(200);
-      onSuccess();
       onClose();
+      onSuccess(details);
     }
   }
 
@@ -177,9 +187,9 @@ export default function ComposeEmailModal({
       <div className="relative bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[92vh] flex flex-col shadow-none">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 flex-shrink-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="h-7 w-7 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
-              <Sparkles className="h-4 w-4" />
+              <Layers className="h-4 w-4" />
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 leading-tight">

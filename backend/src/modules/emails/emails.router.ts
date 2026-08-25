@@ -52,7 +52,17 @@ emailOutreachRouter.get('/events', (req: Request, res: Response) => {
 
 /**
  * POST /api/emails/schedule
- * Schedules a batch of outreach emails with SHA256 idempotency hashing, UNNEST bulk database insertion, and BullMQ addBulk pipelines.
+ *
+ * Schedules a batch of outreach emails.
+ *
+ * Why UNNEST + addBulk instead of a loop:
+ * - A 500-lead campaign looped sequentially would trigger 500 DB queries + 500 Redis round-trips (1000 network calls).
+ * - UNNEST vectorizes arrays into Postgres columns, inserting all rows in 1 single SQL query.
+ * - BullMQ `addBulk` enqueues all delayed jobs in a single pipelined Redis operation.
+ *
+ * Why deterministic SHA-256 idempotency keys:
+ * - Hashing `userId:senderId:recipient:subject:scheduledAt` produces an identical key if the user double-clicks submit.
+ * - PostgreSQL `ON CONFLICT (idempotency_key) DO NOTHING` skips duplicates cleanly without throwing errors.
  */
 emailOutreachRouter.post(
   '/schedule',

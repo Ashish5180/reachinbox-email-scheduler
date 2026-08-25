@@ -1,6 +1,20 @@
-# ReachInbox — Distributed Email Job Scheduler & Analytics Platform
+# ReachInbox — Email Job Scheduler & Analytics Platform
 
-> **Production-grade full-stack email scheduling engine, real-time telemetry pipeline, and analytics dashboard** built for the ReachInbox Software Development Engineer hiring assessment.
+> Full-stack email scheduling engine, real-time telemetry pipeline, and analytics dashboard built for the ReachInbox Software Development Engineer hiring assignment.
+
+---
+
+## 0. Submission Checklist & Reviewer Information
+
+| Item | Requirement | Implementation & Notes | Status |
+| :--- | :--- | :--- | :--- |
+| **Repository Visibility** | Private GitHub Repository | Repository is private | Verified |
+| **Reviewer Access** | Collaborator Invites | Access granted to GitHub users: `Mitrajit` and `Yadav036` | Ready for Review |
+| **Backend Setup** | Step-by-step documentation | Full instructions with automated `Makefile` (`make up`, `make test`) | Completed |
+| **Frontend Setup** | Step-by-step documentation | Full Next.js 16 / React 19 setup guide (`npm run dev`) | Completed |
+| **Environment Config** | Environment Variables detailed | Detailed table covering Postgres, Redis, Ethereal SMTP, Google OAuth, and JWT | Completed |
+| **Core Architecture** | Technical deep-dives | BullMQ $O(\log N)$ ZSET, $O(1)$ Redis Lua Token Bucket, and $N+1$ UNNEST batching | Completed |
+| **Learning Log** | 28 In-depth entries | [LEARNING_LOG.md](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/LEARNING_LOG.md) covers all patterns and engineering decisions | Completed |
 
 ---
 
@@ -25,13 +39,13 @@ The platform is architected to schedule, pace, dispatch, monitor, and recover hi
                              +------------------------+------------------------+
                              |                                                 |
                              v                                                 v
-                 +------------------------+                        +------------------------+
-                 |  PostgreSQL Database   |                        |      Redis Cluster     |
-                 |  (Neon Cloud / SSL)    |                        |    (BullMQ + Caching)  |
-                 +------------------------+                        +------------------------+
-                 | - users                |                        | - Delayed ZSET (Heap)  |
-                 | - senders              |                        | - Token Bucket Hashes  |
-                 | - email_jobs (Indexed) |                        | - Cooldown Multipliers |
+                  +------------------------+                        +------------------------+
+                  |  PostgreSQL Database   |                        |      Redis Server      |
+                  |  (Neon Cloud / SSL)    |                        |    (BullMQ + Caching)  |
+                  +------------------------+                        +------------------------+
+                  | - users                |                        | - Delayed ZSET (SkipL) |
+                  | - senders              |                        | - Token Bucket Hashes  |
+                  | - email_jobs (Indexed) |                        | - Cooldown Multipliers |
                  +------------------------+                        +------------------------+
                              ^                                                 ^
                              |                                                 |
@@ -52,21 +66,32 @@ The platform is architected to schedule, pace, dispatch, monitor, and recover hi
 
 ---
 
-## 2. Core Architectural Highlights
+## 2. Core Architectural Deep-Dives
 
-### A. Zero-Cron Delay Scheduling ($O(\log N)$ Min-Heap)
-- **Problem**: Traditional cron pollers execute `SELECT * FROM email_jobs WHERE scheduled_at <= NOW()` every minute, creating $O(N)$ table scans that degrade under scale.
-- **Solution**: Jobs are converted to millisecond delay offsets and placed directly into **Redis Sorted Sets (ZSET)**. Redis maintains delayed jobs as a **Skip List / Min-Heap**, peeking at due items in $O(1)$ and popping them in $O(\log N)$ time with zero polling load on PostgreSQL.
+### A. Zero-Cron Delay Scheduling ($O(\log N)$ Redis Sorted Sets / Skip Lists)
+- **The Bottleneck with Cron**: Traditional cron pollers execute `SELECT * FROM email_jobs WHERE scheduled_at <= NOW()` every minute. Under high loads (e.g. 100,000 scheduled rows), this creates continuous $O(N)$ table scans, lock contention, and high database CPU usage.
+- **The Zero-Cron Solution**: Jobs are converted to millisecond delay offsets and placed directly into **Redis Sorted Sets (ZSET)**. Redis maintains delayed jobs using a **Skip List** data structure, peeking at due items in $O(1)$ and popping them in $O(\log N)$ time with zero polling load on PostgreSQL.
+- **Persistence Across Restarts**: Redis preserves the delayed ZSET entries across process restarts, while PostgreSQL retains the authoritative `scheduled` state machine.
 
 ### B. Atomic Redis Token Bucket Rate Limiting ($O(1)$ Lua Scripting)
-- **Problem**: Naive fixed-window counters suffer from the **"Boundary Burst" vulnerability**—sending 200 emails at 11:59 and 200 more at 12:00 (400 emails in 60s), triggering remote MTA spam defenses.
-- **Solution**: Evaluates eligibility via an atomic Redis Lua script calculating continuous mathematical replenishment:
+- **The Boundary Burst Problem in Fixed-Window**: Naive hourly counters (e.g. `INCR ratelimit:sender:2026-08-24T12`) allow a sender to blast 200 emails at 11:59:50 AM and another 200 at 12:00:05 PM (400 emails in 15 seconds). Remote MTAs (Google Workspace, Office 365) instantly flag this as spam.
+- **The $O(1)$ Mathematical Token Calculation**: Evaluates eligibility via an atomic Redis Lua script executing continuous replenishment:
   $$\text{tokens} = \min(C, \text{tokens}_{\text{prev}} + \Delta t \times r)$$
-  Where $C$ is burst capacity (e.g. 20), $r$ is continuous refill rate ($200/\text{hr} \approx 1\text{ token every } 18\text{ seconds}$), and $\Delta t$ is elapsed time. If the bucket is exhausted, the Lua script returns the exact millisecond delay required to accumulate the next token without dropping jobs.
+  Where $C$ is burst capacity (20), $r$ is continuous refill rate ($200/\text{hr} \approx 1\text{ token every } 18\text{ seconds}$), and $\Delta t$ is elapsed time delta.
+- **Why Atomic Lua**: Reading `tokens` and `lastRefill`, computing arithmetic, and writing back in multiple round-trips creates race conditions under concurrent worker threads. Redis Lua executes single-threaded and atomically in $O(1)$ time with zero locking overhead.
 
-### C. High-Throughput Columnar Scheduling (`UNNEST` + `addBulk`)
-- **Problem**: Looping over a 5,000-lead CSV and executing sequential `await db.query()` and `await queue.add()` calls takes ~20 seconds in network round-trips.
-- **Solution**: Batches memory arrays into a single PostgreSQL columnar query (`SELECT * FROM UNNEST(...)`) and a single Redis pipelined `emailDispatchQueue.addBulk()` call, scheduling thousands of leads in **under 150ms** ($>150\times$ speedup).
+### C. High-Throughput Columnar Batch Scheduling (`UNNEST` + `addBulk`)
+- **The $N+1$ Network Round-Trip Problem**: Looping over a 5,000-lead campaign and executing individual `await db.query()` and `await queue.add()` calls takes $5,000 \times 4\text{ms} = 20,000\text{ms} = 20\text{ seconds}$ of idle network latency.
+- **The Columnar Batch Solution**:
+  1. Vectorizes JavaScript memory arrays into PostgreSQL columns and inserts all rows in **1 single SQL query** via `SELECT * FROM UNNEST(...)`:
+     ```sql
+     INSERT INTO email_jobs (user_id, sender_id, to_email, subject, body, scheduled_at, idempotency_key)
+     SELECT * FROM UNNEST($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::text[])
+     ON CONFLICT (idempotency_key) DO NOTHING
+     RETURNING id, to_email, scheduled_at, idempotency_key;
+     ```
+  2. Submits all delayed jobs in a single pipelined `emailDispatchQueue.addBulk()` call.
+- **Performance Impact**: Eliminates $2N$ sequential network round-trips (converting 5,000 DB inserts + 5,000 queue additions into exactly 2 network calls), turning cumulative network latency into a fast batch operation.
 
 ### D. Cryptographic SHA-256 Idempotency
 - Generates a deterministic hash for every job:
@@ -75,15 +100,7 @@ The platform is architected to schedule, pace, dispatch, monitor, and recover hi
 
 ### E. Smart Adaptive Backoff Throttling
 - Automatically intercepts downstream SMTP `429 Too Many Requests`, `503 Service Unavailable`, `451`, and `ETIMEDOUT` errors.
-- Drains the sender's token bucket, applies an exponential penalty multiplier ($2\times \rightarrow 4\times \rightarrow 8\times$), and initiates a **15-minute dynamic cooldown** to protect sender domain reputation.
-
-### F. Real-Time Telemetry via Server-Sent Events (SSE)
-- Streams live state transitions (`job:scheduled`, `job:processing`, `job:completed`, `job:failed`, `job:rate_limited`, `job:retried`) to web clients via `GET /api/emails/events`.
-- Includes 20-second heartbeat keep-alives and tenant-level channel isolation.
-
-### G. Dead Letter Queue (DLQ) & 1-Click Recovery
-- Persistently captures exhausted jobs in PostgreSQL with full error stack traces and categorization.
-- Provides 1-click single retry (`POST /api/emails/:id/retry`) and bulk retry (`POST /api/emails/dlq/retry-all`) endpoints with staggered re-enqueueing.
+- Drains the sender's token bucket, applies an exponential penalty multiplier ($2\times \rightarrow 4\times \rightarrow 8\times$), and initiates a **15-minute dynamic cooldown** in Redis to protect sender domain reputation.
 
 ---
 
@@ -102,102 +119,145 @@ The platform is architected to schedule, pace, dispatch, monitor, and recover hi
 
 ---
 
-## 4. Frontend Dashboard Features
+## 4. Environment Variables Configuration
 
-The dashboard follows strict enterprise light-mode specifications:
+### Backend Environment Variables (`backend/.env`)
 
-1. **Authentication Gate**:
-   - **Google OAuth 2.0**: Standard enterprise sign-in.
-   - **Sandbox Demo Mode**: One-click instant evaluator login (provisions `demo@reachinbox.ai`).
-2. **Dashboard Tabs**:
-   - **Scheduled**: Paginated queue listing with real-time status badges and single-click cancellation.
-   - **Sent**: Delivery history table with direct links to generated Ethereal test inbox previews.
-   - **Analytics**: 24-hour delivery activity stacked bar chart (Recharts) and 7-day optimal send-time heatmap matrix (CSS Grid).
-   - **Failed (DLQ)**: Dead-letter queue inspector with expandable stack traces, failure categorization (SMTP 429/503/etc.), 1-click manual retry, and bulk retry-all.
-3. **Campaign Composer Modal**:
-   - Multi-lead recipient input supporting comma-delimited text or direct CSV/TXT file imports.
-   - Sender mailbox selector with automated Ethereal SMTP test mailbox provisioning.
-   - Configurable inter-message delay (seconds) and token bucket hourly rate limits.
-   - Quick time presets (*Send Now*, *+15 Min*, *Tomorrow 9 AM*).
-4. **Live Telemetry Stream (SSE)**:
-   - Collapsible live event ticker streaming job lifecycle transitions with automatic exponential backoff reconnection.
+| Variable | Description | Default / Example Value |
+| :--- | :--- | :--- |
+| `PORT` | HTTP port for the Express backend server | `4000` |
+| `NODE_ENV` | Runtime environment mode | `development` |
+| `DATABASE_URL` | PostgreSQL connection string (Neon Cloud / Local) | `postgresql://user:pass@ep-xxx.neon.tech/reachinbox?sslmode=require` |
+| `REDIS_URL` | Redis connection URL for BullMQ queues & token buckets | `redis://localhost:6379` |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Client ID (Optional for Sandbox) | `your-google-client-id.apps.googleusercontent.com` |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Client Secret (Optional for Sandbox) | `your-google-client-secret` |
+| `GOOGLE_CALLBACK_URL` | OAuth redirect callback URI | `http://localhost:4000/auth/google/callback` |
+| `JWT_SECRET` | Secret key for signing short-lived access tokens (24h) | `reachinbox-production-jwt-access-secret-key-32chars` |
+| `JWT_REFRESH_SECRET` | Secret key for signing refresh tokens (7d) | `reachinbox-production-jwt-refresh-secret-key-32chars` |
+| `MAX_EMAILS_PER_HOUR_PER_SENDER` | Default Token Bucket hourly quota per sending identity | `200` |
+| `WORKER_CONCURRENCY` | Maximum concurrent jobs in-flight across worker threads | `5` |
+| `MIN_DELAY_BETWEEN_SENDS_MS` | Minimum pacing interval between consecutive dispatches | `2000` (2 seconds) |
+| `FRONTEND_URL` | Allowed origin for CORS & Cookie credentials | `http://localhost:3000` |
+
+### Frontend Environment Variables (`frontend/.env.local` - Optional)
+
+| Variable | Description | Default Value |
+| :--- | :--- | :--- |
+| `NEXT_PUBLIC_API_URL` | Express backend base URL | `http://localhost:4000` |
 
 ---
 
-## 5. Requirement Compliance Matrix
+## 5. Step-by-Step Setup & Execution Guide
+
+### Prerequisites
+- **Node.js**: v20.x or higher (`node -v`)
+- **Redis**: Local or Docker instance running on port `6379` (`redis-cli ping` returns `PONG`)
+- **PostgreSQL**: Neon cloud database (pre-configured in `backend/.env`) or local Postgres 16
+
+---
+
+### Step 1: Backend Setup & Launch
+
+```bash
+# Navigate to backend directory
+cd backend
+
+# 1. Install dependencies
+npm install
+
+# 2. Configure environment (a pre-configured .env is ready)
+cp .env.example .env
+
+# 3. Bootstrap all services using the single backend Makefile:
+make up
+```
+
+The `make up` command automatically:
+1. Starts the local Redis daemon (if offline).
+2. Runs PostgreSQL schema migrations and creates composite performance indexes.
+3. Launches the Express dispatch server on `http://localhost:4000` with TypeScript live-reload (`tsx`).
+
+#### Other Helpful Backend Makefile Commands:
+```bash
+make dev      # Run development server with live watch
+make test     # Run full automated E2E integration test suite (8 scenarios)
+make migrate  # Run PostgreSQL database migrations
+make build    # Compile TypeScript to dist/
+make stop     # Stop all active port 4000/4001 listeners & Redis daemon
+```
+
+---
+
+### Step 2: Frontend Setup & Launch
+
+In a separate terminal window:
+
+```bash
+# Navigate to frontend directory
+cd frontend
+
+# 1. Install dependencies
+npm install
+
+# 2. Launch Next.js development server:
+npm run dev
+```
+
+1. Open **[http://localhost:3000](http://localhost:3000)** in your browser.
+2. Click **"Continue as Demo User"** to instantly enter the dashboard with pre-configured recruiter credentials (`demo@reachinbox.ai`).
+
+---
+
+## 6. Frontend Dashboard Modules
+
+1. **Authentication Gate (`app/page.tsx`)**:
+   - **Google OAuth 2.0**: Enterprise login via Google.
+   - **Sandbox Demo Mode**: One-click instant evaluator login.
+2. **Scheduled Tab (`components/scheduled-view.tsx`)**:
+   - Paginated table of pending and rate-limited jobs.
+   - Live status chips (*SCHEDULED*, *RATE LIMITED*, *PROCESSING*).
+   - Single-click job cancellation (removes from BullMQ delayed heap and marks `cancelled` in Postgres).
+3. **Sent Tab (`components/sent-view.tsx`)**:
+   - Delivery history table with delivered timestamps.
+   - Single-click **"View"** button opening the rendered Ethereal Webmail preview URL.
+4. **Analytics Tab (`components/analytics-view.tsx`)**:
+   - **24-Hour Activity Chart**: Stacked bar chart (Recharts) showing Sent, Failed, Rate-Limited, and Scheduled jobs.
+   - **7-Day x 24-Hour Heatmap**: 168-cell matrix mapping historical success ratios and recommending optimal sending windows ($9\text{ AM} - 5\text{ PM}$).
+5. **Failed / DLQ Tab (`components/dlq-view.tsx`)**:
+   - Categorized failure metrics (Total Failed, SMTP 429, SMTP 503, Other).
+   - Expandable accordion rows revealing full error stack traces.
+   - Single-click manual retry and bulk **"Retry All"** action.
+6. **Campaign Composer Modal (`components/compose-email-modal.tsx`)**:
+   - Direct CSV/TXT lead file import or comma-delimited input.
+   - Sender identity selector (with auto-provisioned test mailboxes).
+   - Quick time presets (*Send Now*, *+15 Min*, *Tomorrow 9 AM*).
+   - Custom delay slider and token bucket rate limit inputs.
+7. **Live Telemetry Strip (`components/live-event-ticker.tsx`)**:
+   - Real-time Server-Sent Events (SSE) feed updating live as workers dispatch emails.
+
+---
+
+## 7. Requirement Compliance Matrix
 
 | Requirement from Specification | Implementation Details | Status |
 | :--- | :--- | :--- |
-| **No Cron Jobs** | BullMQ Redis Sorted Set delayed queues ($O(\log N)$). Zero cron. | Completed |
+| **No Cron Jobs** | BullMQ Redis Sorted Set delayed queues ($O(\log N)$). Zero cron polling. | Completed |
 | **Persistence Across Reboots** | PostgreSQL state machine + Redis ZSET survives power cycles without state loss. | Completed |
 | **Multi-Sender SMTP Support** | Relational `senders` table with isolated SMTP credentials and Ethereal fallback. | Completed |
 | **Configurable Concurrency** | BullMQ worker configured with `workerConcurrencyLimit = 5`. | Completed |
 | **Minimum Inter-Email Delay** | BullMQ limiter configured with `max: 1, duration: 2000ms` (2 seconds). | Completed |
-| **Hourly Rate Limiting** | Multi-sender Atomic Redis Token Bucket with dynamic cooldowns. | Completed |
+| **Hourly Rate Limiting** | Multi-sender Atomic Redis Token Bucket with dynamic cooldowns ($O(1)$ Lua). | Completed |
 | **No Dropped Jobs on Limit** | Exact millisecond rescheduling into next available window (`waitMs`). | Completed |
-| **Idempotency Protection** | SHA-256 hash unique constraint at DB and Queue levels. | Completed |
-| **Ethereal Email Web Previews** | Automatically resolves `nodemailer.getTestMessageUrl()` for review. | Completed |
-| **Dead Letter Queue (DLQ)** | Dedicated DLQ endpoint with stack trace logging and 1-click retry. | Completed |
+| **Idempotency Protection** | SHA-256 hash unique constraint at DB (`idempotency_key`) and Queue levels. | Completed |
+| **Ethereal Email Web Previews** | Automatically resolves `nodemailer.getTestMessageUrl()` for test inspection. | Completed |
+| **Dead Letter Queue (DLQ)** | Dedicated DLQ endpoint with stack trace logging and 1-click manual retry. | Completed |
 | **Real-Time Telemetry** | Server-Sent Events (SSE) event bus with tenant isolation. | Completed |
 | **Analytics & Heatmap** | 24-hour time-series and 7x24 optimal send window heatmap matrix. | Completed |
 | **Modern Dashboard UI** | Next.js 16 + React 19 + Tailwind v4 light-mode enterprise dashboard. | Completed |
 
 ---
 
-## 6. Getting Started & Installation
-
-### Prerequisites
-- **Node.js**: v20.x or higher (`node -v`)
-- **Redis**: Local or Docker instance running on port `6379`
-- **PostgreSQL**: Neon cloud database (pre-configured in `backend/.env`) or local Postgres
-
----
-
-### Step 1: Backend Setup
-
-```bash
-cd backend
-
-# 1. Install dependencies
-npm install
-
-# 2. Configure environment (pre-configured .env is ready)
-cp .env.example .env
-
-# 3. Bootstrap services (starts Redis, runs migrations, launches dev server on Port 4000):
-make up
-```
-
-Alternatively, you can run individual Makefile commands:
-```bash
-make dev      # Run development server with tsx hot-reload
-make test     # Run full automated E2E integration test suite
-make migrate  # Run PostgreSQL migrations and composite indexes
-make build    # Compile TypeScript (dist/)
-make stop     # Stop all active servers & Redis
-```
-
----
-
-### Step 2: Frontend Setup
-
-In a new terminal window:
-
-```bash
-cd frontend
-
-# 1. Install dependencies
-npm install
-
-# 2. Launch Next.js development server (Port 3000):
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) in your browser and click **"Continue as Demo User"** to enter the dashboard.
-
----
-
-## 7. Automated Test Verification
+## 8. Automated Test Verification
 
 The backend includes an end-to-end integration test suite verifying all 8 core operational scenarios:
 
@@ -240,12 +300,12 @@ POST /api/emails/:id/retry 200 - Re-enqueued for immediate delivery
 --- Scenario 8: Dashboard Metric Aggregates ---
 GET /api/emails/stats 200 - Live aggregate metrics
 
-[INFO] [TestRunner] ALL 8 TEST SCENARIOS PASSED WITH ZERO ERRORS. 100% Custom TypeScript Architecture Verified.
+[INFO] [TestRunner] All 8 test scenarios passed successfully.
 ```
 
 ---
 
-## 8. API Reference Summary
+## 9. API Reference Summary
 
 ### Authentication Endpoints
 - `POST /auth/demo-login`: Sandbox authentication for immediate testing without Google OAuth keys.
@@ -279,7 +339,7 @@ GET /api/emails/stats 200 - Live aggregate metrics
 
 ---
 
-## 9. Server Restart & Persistence Demonstration
+## 10. Server Restart & Persistence Demonstration
 
 To verify that the scheduler survives server restarts without losing jobs or repeating sent messages:
 
@@ -297,7 +357,7 @@ To verify that the scheduler survives server restarts without losing jobs or rep
 
 ---
 
-## 10. Learning & Architectural Log
+## 11. Learning & Architectural Log
 
-For detailed technical explanations, comparative mathematical proofs, and architectural trade-offs, refer to:
+For complete architectural breakdowns and mathematical proofs, refer to:
 - [LEARNING_LOG.md](file:///Users/ashishyaduvanshi/Desktop/sde-assignment/LEARNING_LOG.md) (28 in-depth architectural entries covering Token Bucket math, PostgreSQL UNNEST, BullMQ Skip Lists, SSE multiplexing, Next.js 16 App Router, Recharts analytics, and DLQ recovery).

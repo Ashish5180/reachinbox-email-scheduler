@@ -29,7 +29,7 @@ redisClientInstance.on('connect', () => {
 });
 
 redisClientInstance.on('ready', () => {
-  console.log('[INFO] [RedisEngine] Redis cluster connection ready for queue commands');
+  console.log('[INFO] [RedisEngine] Redis connection ready for queue commands');
 });
 
 redisClientInstance.on('error', (connectionError: Error) => {

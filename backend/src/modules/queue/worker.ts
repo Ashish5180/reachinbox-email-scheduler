@@ -10,9 +10,11 @@ let activeWorkerInstance: Worker<EmailDispatchPayload> | null = null;
 /**
  * Starts the BullMQ background worker supervisor.
  *
- * Concurrency & Rate Throttling:
- * - `concurrency`: Number of simultaneous async job evaluations.
- * - `limiter`: Enforces minimum delay between consecutive message dispatches to prevent flooding SMTP gates.
+ * Why BullMQ limiter instead of manual setTimeout / sleep in processor:
+ * - The built-in limiter (max: 1, duration: 2000ms) coordinates across all
+ *   concurrency slots at the Redis level.
+ * - If a worker process restarts mid-delay, manual setTimeout state is lost,
+ *   whereas BullMQ manages delayed state persistently in Redis.
  */
 export const startOutreachWorker = (): Worker<EmailDispatchPayload> => {
   const workerOptions: WorkerOptions = {
@@ -57,7 +59,7 @@ export const startOutreachWorker = (): Worker<EmailDispatchPayload> => {
   return activeWorkerInstance;
 };
 
-export const startWorker = startOutreachWorker;
+
 
 /**
  * Gracefully drains and closes the BullMQ worker connection.
@@ -69,4 +71,4 @@ export const stopOutreachWorker = async (): Promise<void> => {
   }
 };
 
-export const stopWorker = stopOutreachWorker;
+

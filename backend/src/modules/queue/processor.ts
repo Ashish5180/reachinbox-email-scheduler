@@ -8,14 +8,17 @@ import telemetryEventBus from '../events/eventBus.js';
 import type { EmailDispatchPayload } from '../../types/index.js';
 
 /**
- * Core Job Execution Processor
+ * Email Dispatch Processor
  *
- * Implements high-reliability email dispatch workflow:
- * 1. Idempotency Check: Verifies DB state to guarantee at-most-once delivery.
- * 2. Adaptive Rate Limiting: Evaluates sender quotas & active dynamic backoff cooldowns.
- * 3. Atomic State Transitions: Progresses job through `processing` -> `sent` / `failed` / `throttled_backoff`.
- * 4. SMTP Error Classification: Detects 429/503/ETIMEDOUT to trigger defensive backoff.
- * 5. Real-Time Telemetry: Emits SSE events for live dashboard monitoring.
+ * Core execution pipeline for BullMQ worker threads:
+ * 1. Idempotency Check: Queries PostgreSQL (the authoritative source of truth)
+ *    to verify the job hasn't already been marked 'sent'. This guards against
+ *    network partitions where BullMQ might retry a job that actually succeeded.
+ * 2. Token Bucket Evaluation: Verifies if the sender has token capacity. If exhausted,
+ *    re-enqueues the job with a computed delay (`waitMs`) instead of dropping it.
+ * 3. Atomic State Transitions: DB state transitions through `processing` -> `sent` / `failed` / `throttled_backoff`.
+ * 4. Error Classification: Detects SMTP 429/503/ETIMEDOUT to trigger dynamic backoff.
+ * 5. Telemetry: Broadcasts SSE events so the UI updates in real-time without polling.
  */
 export const executeEmailDispatchJob = async (job: Job<EmailDispatchPayload>) => {
   const { emailJobId, senderId, toEmail, subject, body, hourlyLimit } = job.data;
@@ -232,5 +235,4 @@ export const executeEmailDispatchJob = async (job: Job<EmailDispatchPayload>) =>
   }
 };
 
-export const processEmailJob = executeEmailDispatchJob;
 export default executeEmailDispatchJob;

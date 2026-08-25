@@ -4,16 +4,17 @@
  * ScheduledView -- Table of pending email dispatch jobs.
  *
  * Columns: Recipient, Subject, Sender, Scheduled At, Status, Actions.
- * Supports pagination and per-row cancel action.
+ * Supports pagination, skeleton loading, and per-row cancel action.
  */
 
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Trash2, Clock, Loader2 } from 'lucide-react';
+import { Trash2, Clock } from 'lucide-react';
 import { useScheduledEmails, useCancelEmail } from '@/hooks/use-emails';
 import StatusBadge from '@/components/status-badge';
 import PaginationControls from '@/components/pagination-controls';
 import EmptyState from '@/components/empty-state';
+import { TableSkeleton } from '@/components/skeletons';
 
 interface ScheduledViewProps {
   refreshKey?: number;
@@ -29,7 +30,7 @@ export default function ScheduledView({ refreshKey }: ScheduledViewProps) {
 
   const totalPages = Math.ceil(total / perPage);
 
-  // Refetch when refreshKey changes (triggered by compose success)
+  // Refetch when refreshKey changes (triggered by SSE events or compose success)
   useEffect(() => {
     if (refreshKey) {
       refetch();
@@ -45,12 +46,8 @@ export default function ScheduledView({ refreshKey }: ScheduledViewProps) {
     setCancellingId(null);
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-6 w-6 text-slate-400 animate-spin" />
-      </div>
-    );
+  if (isLoading && data.length === 0) {
+    return <TableSkeleton columns={6} rows={5} />;
   }
 
   if (data.length === 0) {
@@ -96,11 +93,13 @@ export default function ScheduledView({ refreshKey }: ScheduledViewProps) {
               try {
                 formattedDate = format(
                   new Date(job.scheduled_at),
-                  'MMM d, yyyy HH:mm'
+                  'MMM d, yyyy HH:mm:ss'
                 );
               } catch {
                 formattedDate = String(job.scheduled_at);
               }
+
+              const isJobCancelling = isCancelling && cancellingId === job.id;
 
               return (
                 <tr
@@ -125,15 +124,11 @@ export default function ScheduledView({ refreshKey }: ScheduledViewProps) {
                   <td className="py-3 px-4 text-right">
                     <button
                       onClick={() => handleCancel(job.id)}
-                      disabled={isCancelling && cancellingId === job.id}
+                      disabled={isJobCancelling}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-md hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                     >
-                      {isCancelling && cancellingId === job.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3 w-3" />
-                      )}
-                      Cancel
+                      <Trash2 className="h-3 w-3" />
+                      {isJobCancelling ? 'Cancelling...' : 'Cancel'}
                     </button>
                   </td>
                 </tr>

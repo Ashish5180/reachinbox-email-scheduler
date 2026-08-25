@@ -54,9 +54,6 @@ if (
   console.warn('[WARN] [AuthEngine] Google OAuth credentials not fully set — OAuth routes disabled');
 }
 
-/**
- * Generates paired JWT Access and Refresh Tokens for an authenticated user context.
- */
 export const issueUserAuthenticationTokens = (userAccount: {
   id: string;
   email: string;
@@ -82,8 +79,6 @@ export const issueUserAuthenticationTokens = (userAccount: {
 
   return { accessToken, refreshToken };
 };
-
-export const generateTokens = issueUserAuthenticationTokens;
 
 /**
  * Initiates Google OAuth redirection flow.

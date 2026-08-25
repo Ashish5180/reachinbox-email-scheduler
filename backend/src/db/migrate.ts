@@ -1,13 +1,15 @@
 import { executeDatabaseQuery } from '../config/database.js';
 
 /**
- * ReachInbox Database Schema Migration Runner
+ * Database Schema Migration Runner
  *
- * Implements strict PostgreSQL relational modeling:
- * 1. Users Table: Central identity store linked to Google OAuth IDs.
- * 2. Senders Table: Multi-tenant sending identities with per-sender SMTP configurations.
- * 3. Email Jobs Table: Complete state machine for outreach jobs with SHA256 idempotency protection.
- * 4. Indexes: Optimized for high-velocity scheduler queries (filter by status, schedule time, and user).
+ * Sets up PostgreSQL relational tables and composite indexes:
+ * - users: Google OAuth identity store.
+ * - senders: Multi-mailbox identities with individual SMTP credentials.
+ * - email_jobs: Core state machine tracking jobs through scheduled -> processing -> sent/failed.
+ *   Enforces uniqueness via `idempotency_key` to prevent duplicate submissions.
+ * - Composite indexes: `(user_id, status)`, `(user_id, scheduled_at)`, and `(user_id, sent_at)`
+ *   mirror the exact filter patterns used by the dashboard tabs to avoid full table scans.
  */
 export const executeDatabaseMigrations = async (): Promise<void> => {
   console.log('[INFO] [MigrationEngine] Initializing ReachInbox database schema migrations...');
@@ -97,7 +99,7 @@ export const executeDatabaseMigrations = async (): Promise<void> => {
   console.log('[INFO] [MigrationEngine] All database migrations and composite performance indexes applied successfully');
 };
 
-export const runMigrations = executeDatabaseMigrations;
+
 
 // Auto-run if invoked directly via CLI
 if (import.meta.url === `file://${process.argv[1]}`) {

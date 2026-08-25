@@ -54,5 +54,4 @@ export const authenticateClientRequest: RequestHandler = (
   }
 };
 
-export const authMiddleware = authenticateClientRequest;
 export default authenticateClientRequest;

@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'ReachInbox — Intelligent Email Dispatch & Outreach Scheduler',
+  title: 'ReachInbox — Email Dispatch & Outreach Scheduler',
   description:
-    'Enterprise-grade distributed email scheduling dashboard with real-time SSE telemetry, adaptive rate limiting, and dead-letter queue recovery.',
+    'Email scheduling dashboard with real-time SSE telemetry, adaptive rate limiting, and dead-letter queue recovery.',
 };
 
 export default function RootLayout({

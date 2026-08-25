@@ -4,8 +4,13 @@ import systemConfig from './index.js';
 const { Pool } = pg;
 
 /**
- * Enterprise PostgreSQL Connection Pool Instance
- * Configured specifically for high-throughput transactional writes and SSL guarantees.
+ * PostgreSQL Connection Pool
+ *
+ * Pool size is set to 25 because the BullMQ worker runs at concurrency=5,
+ * and each job may trigger 2-3 queries (status update, insert, analytics).
+ * 25 gives headroom for REST API requests running in parallel with the worker.
+ * SSL is auto-enabled when connecting to Neon (hosted Postgres) to satisfy
+ * their mandatory TLS requirement.
  */
 const postgresConnectionPool = new Pool({
   connectionString: systemConfig.persistence.postgresUri,
@@ -50,10 +55,7 @@ export const executeDatabaseQuery = async <T extends pg.QueryResultRow = any>(
   }
 };
 
-/**
- * Convenient alias for backward-compatibility with existing imports.
- */
-export const query = executeDatabaseQuery;
+
 
 /**
  * Acquire a dedicated client from the pool for manual multi-statement transactions.
@@ -62,6 +64,6 @@ export const acquireTransactionClient = (): Promise<pg.PoolClient> => {
   return postgresConnectionPool.connect();
 };
 
-export const getClient = acquireTransactionClient;
+
 
 export default postgresConnectionPool;

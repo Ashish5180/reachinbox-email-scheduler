@@ -8,6 +8,7 @@
  *
  * - Typed event parsing for all job lifecycle transitions
  * - Rolling FIFO buffer (last 50 events) for the LiveEventTicker
+ * - `lastEvent` and `eventSeq` reactive triggers for zero-refresh UI updates
  * - Connection status tracking (connecting / connected / disconnected / error)
  * - Automatic reconnection with capped exponential backoff (1s -> 30s)
  * - Heartbeat monitoring to detect stale connections
@@ -34,12 +35,16 @@ const BACKOFF_MULTIPLIER = 2;
 
 interface UseSSEReturn {
   events: SSEEvent[];
+  lastEvent: SSEEvent | null;
+  eventSeq: number;
   connectionStatus: SSEConnectionStatus;
   reconnect: () => void;
 }
 
 export function useSSE(enabled: boolean = true): UseSSEReturn {
   const [events, setEvents] = useState<SSEEvent[]>([]);
+  const [lastEvent, setLastEvent] = useState<SSEEvent | null>(null);
+  const [eventSeq, setEventSeq] = useState<number>(0);
   const [connectionStatus, setConnectionStatus] = useState<SSEConnectionStatus>('disconnected');
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectDelayRef = useRef<number>(INITIAL_RECONNECT_DELAY_MS);
@@ -51,6 +56,8 @@ export function useSSE(enabled: boolean = true): UseSSEReturn {
    * entry when the buffer exceeds MAX_EVENTS_BUFFER.
    */
   const appendEvent = useCallback((event: SSEEvent) => {
+    setLastEvent(event);
+    setEventSeq((prev) => prev + 1);
     setEvents((previous) => {
       const updated = [event, ...previous];
       if (updated.length > MAX_EVENTS_BUFFER) {
@@ -147,5 +154,5 @@ export function useSSE(enabled: boolean = true): UseSSEReturn {
     };
   }, [connect]);
 
-  return { events, connectionStatus, reconnect };
+  return { events, lastEvent, eventSeq, connectionStatus, reconnect };
 }

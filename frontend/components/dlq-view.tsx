@@ -7,29 +7,41 @@
  * - Summary cards (Total Failed, SMTP 429, SMTP 503, Other Errors)
  * - Table of failed jobs with expandable error stacks
  * - Per-row Retry button and global Retry All button
+ * - Skeleton loading states & real-time SSE reactivity
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
 import {
   AlertTriangle,
   RefreshCw,
   ChevronDown,
   ChevronRight,
-  Loader2,
   ShieldAlert,
 } from 'lucide-react';
 import { useDLQ, useRetryJob, useRetryAll } from '@/hooks/use-dlq';
 import StatusBadge from '@/components/status-badge';
 import EmptyState from '@/components/empty-state';
+import { TableSkeleton } from '@/components/skeletons';
 
-export default function DLQView() {
+interface DLQViewProps {
+  refreshKey?: number;
+}
+
+export default function DLQView({ refreshKey }: DLQViewProps) {
   const { snapshot, isLoading, refetch } = useDLQ();
   const { retryJob, isRetrying: isRetryingSingle } = useRetryJob();
   const { retryAll, isRetrying: isRetryingAll } = useRetryAll();
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+
+  // Refetch when refreshKey changes (triggered by SSE events)
+  useEffect(() => {
+    if (refreshKey) {
+      refetch();
+    }
+  }, [refreshKey, refetch]);
 
   async function handleRetryOne(jobId: string) {
     setRetryingJobId(jobId);
@@ -47,10 +59,18 @@ export default function DLQView() {
     }
   }
 
-  if (isLoading) {
+  if (isLoading && !snapshot) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-6 w-6 text-slate-400 animate-spin" />
+      <div className="space-y-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-white border border-slate-200 rounded-lg p-4 space-y-2">
+              <div className="h-6 w-12 bg-slate-100 rounded animate-pulse" />
+              <div className="h-3 w-20 bg-slate-100 rounded animate-pulse" />
+            </div>
+          ))}
+        </div>
+        <TableSkeleton columns={7} rows={5} />
       </div>
     );
   }
@@ -82,12 +102,8 @@ export default function DLQView() {
           disabled={isRetryingAll}
           className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
-          {isRetryingAll ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <RefreshCw className="h-4 w-4" />
-          )}
-          Retry All ({snapshot.totalFailed})
+          <RefreshCw className={`h-4 w-4 ${isRetryingAll ? 'animate-spin' : ''}`} />
+          {isRetryingAll ? 'Retrying All...' : `Retry All (${snapshot.totalFailed})`}
         </button>
       </div>
 
@@ -125,7 +141,7 @@ export default function DLQView() {
               let formattedDate = '';
               try {
                 const dateValue = job.last_failed_at || job.updated_at;
-                formattedDate = format(new Date(dateValue), 'MMM d, HH:mm');
+                formattedDate = format(new Date(dateValue), 'MMM d, HH:mm:ss');
               } catch {
                 formattedDate = '--';
               }
@@ -139,7 +155,7 @@ export default function DLQView() {
                         onClick={() =>
                           setExpandedJobId(isExpanded ? null : job.id)
                         }
-                        className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                        className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
                       >
                         {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
@@ -171,12 +187,8 @@ export default function DLQView() {
                         disabled={isThisRetrying}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                       >
-                        {isThisRetrying ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <RefreshCw className="h-3 w-3" />
-                        )}
-                        Retry
+                        <RefreshCw className={`h-3 w-3 ${isThisRetrying ? 'animate-spin' : ''}`} />
+                        {isThisRetrying ? 'Retrying...' : 'Retry'}
                       </button>
                     </td>
                   </tr>
@@ -189,11 +201,11 @@ export default function DLQView() {
                           <div className="flex items-center gap-2 mb-2">
                             <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
                             <span className="font-semibold text-slate-900">
-                              Error Details
+                              Error Diagnostics & Trace
                             </span>
                             <StatusBadge status={job.status} />
                           </div>
-                          <div className="bg-white border border-slate-200 rounded-md p-3 font-mono text-slate-700 whitespace-pre-wrap break-all">
+                          <div className="bg-white border border-slate-200 rounded-md p-3 font-mono text-slate-700 whitespace-pre-wrap break-all leading-relaxed">
                             {job.error_message || 'No error message recorded'}
                             {job.error_stack && (
                               <>

@@ -5,7 +5,12 @@ import type { RateLimitEvaluationResult } from '../../types/index.js';
 /**
  * Atomic Redis Lua Script for the Token Bucket Algorithm
  *
- * Guarantees 100% thread-safe atomic token calculation in distributed environments:
+ * Why a Lua script instead of separate Redis commands (GET + arithmetic + SET):
+ * In a multi-worker setup, two workers could read the same token balance
+ * simultaneously and both deduct tokens, causing an over-allocation race condition.
+ * Redis executes Lua scripts atomically and single-threaded, ensuring token
+ * accumulation, burst checking, deduction, and TTL update happen as one unit.
+ *
  * 1. Computes continuous token accumulation: tokens += (delta_ms * refill_rate_per_ms)
  * 2. Caps tokens at max burst capacity: min(capacity, tokens)
  * 3. Consumes token if available (allowed = 1) or computes exact wait time (waitMs).
@@ -52,13 +57,16 @@ end
 `;
 
 /**
- * Enterprise Token Bucket Rate Limiter with Smart Dynamic Throttling
+ * Token Bucket Rate Limiter with Dynamic Backoff Throttling
  *
- * Architecture & Pacing Mechanics:
- * - Solves the "Boundary Burst" flaw of fixed-window counters (which permits 2x limit at window boundaries).
- * - Enforces smooth continuous pacing across the 1-hour window (e.g. 200/hr = 1 token every 18 seconds).
- * - Allows small controlled bursts (e.g. up to 10 tokens) for optimal concurrency without overwhelming MTA.
- * - Dynamically adapts refill rate and triggers 15-min cooldowns upon receiving remote SMTP 429/503 signals.
+ * Why Token Bucket instead of Fixed-Window counters:
+ * - Fixed-window counters (e.g. key `ratelimit:sender:12pm`) allow a "boundary burst":
+ *   a sender could send 200 emails at 12:59 and another 200 at 1:00 (400 in 2 minutes),
+ *   triggering spam filters on receiving mail servers.
+ * - Token bucket smooths delivery across the entire hour (~1 token every 18 seconds for 200/hr)
+ *   while allowing small controlled bursts (capacity 5-20) to utilize worker concurrency.
+ * - When a downstream SMTP server returns 429/503 signals, dynamic backoff drains the bucket
+ *   and applies a cooldown window to protect the sender domain reputation.
  */
 class TokenBucketOutreachRateLimiter {
   /**
@@ -263,29 +271,6 @@ class TokenBucketOutreachRateLimiter {
     return nextHourBoundary.getTime() - currentTime.getTime();
   }
 
-  // Alias methods for compatibility
-  public check(senderId: string, customLimit?: number) {
-    return this.evaluateSenderEligibility(senderId, customLimit);
-  }
-
-  public increment(senderId: string) {
-    return this.incrementSenderUsageCounter(senderId);
-  }
-
-  public recordSmtpThrottle(
-    senderId: string,
-    errorInfo?: { statusCode?: number | string; message?: string }
-  ) {
-    return this.recordSmtpThrottlePenalty(senderId, errorInfo);
-  }
-
-  public clearThrottle(senderId: string) {
-    return this.resetSenderThrottle(senderId);
-  }
-
-  public msUntilNextHourWindow() {
-    return this.computeMillisecondsUntilNextHourBoundary();
-  }
 }
 
 export const adaptiveRateLimiter = new TokenBucketOutreachRateLimiter();

@@ -3,16 +3,19 @@ import type { Response } from 'express';
 import type { RealtimeTelemetryEvent } from '../../types/index.js';
 
 /**
- * Distributed Real-Time Telemetry Event Bus
+ * Real-Time Telemetry Event Bus (Server-Sent Events)
  *
- * Facilitates asynchronous broadcasting of worker state transitions (scheduled,
- * processing, completed, rate-limited, retried, failed) directly to connected
- * web browser clients over lightweight Server-Sent Events (SSE).
+ * Broadcasts worker state transitions (scheduled, processing, completed,
+ * rate-limited, retried, failed) to connected browser clients over SSE.
  *
- * Benefits over WebSockets for Job Telemetry:
- * 1. Unidirectional Efficiency: Job progress only flows server -> client.
- * 2. Transparent Proxies & HTTP/2: Seamless traversal through corporate firewalls and edge CDNs.
- * 3. Native Reconnection: Built-in EventSource browser protocol handles reconnects.
+ * Why SSE over WebSockets for this use case:
+ * 1. Unidirectional data flow: Job status updates are strictly server -> client.
+ *    Full-duplex WebSocket framing adds protocol complexity with zero architectural benefit.
+ * 2. Works over standard HTTP: Traverses corporate proxies and firewalls without
+ *    requiring `Upgrade: websocket` support.
+ * 3. Native reconnection: Browser `EventSource` handles connection drops out of the box.
+ * 4. Tenant isolation: Connections are keyed by `userId` in a Map so users only
+ *    receive telemetry events for their own email campaigns.
  */
 class OutreachTelemetryEventBus extends EventEmitter {
   /** Map of active SSE client connections indexed by User ID for tenant privacy */

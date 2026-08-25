@@ -3,15 +3,15 @@ import redisClientInstance from '../../config/redis.js';
 import type { EmailDispatchPayload } from '../../types/index.js';
 
 export const OUTREACH_DISPATCH_QUEUE_NAME = 'reachinbox-email-dispatch-queue';
-export const QUEUE_NAME = OUTREACH_DISPATCH_QUEUE_NAME;
 
 /**
- * BullMQ Dispatch Queue Configuration
+ * BullMQ Dispatch Queue
  *
- * Production Guarantees:
- * - Exponential backoff retry strategy (5s initial, then 10s, then 20s).
- * - Automatic retention of last 2,000 completed jobs for operational observability.
- * - Retention of 5,000 failed jobs for Dead Letter Queue (DLQ) analysis.
+ * Retry strategy uses exponential backoff (5s → 10s → 20s) so transient
+ * SMTP failures get retried without hammering the mail server. After 3
+ * attempts the job stays in 'failed' state for DLQ inspection rather than
+ * silently dropping. Retention limits (2k completed, 5k failed) keep Redis
+ * memory bounded while preserving enough history for the analytics queries.
  */
 const queueOptions: QueueOptions = {
   connection: redisClientInstance,
@@ -35,5 +35,4 @@ emailDispatchQueue.on('error', (queueError: Error) => {
   console.error('[ERROR] [DispatchQueue] BullMQ internal error:', queueError.message);
 });
 
-export const emailQueue = emailDispatchQueue;
 export default emailDispatchQueue;

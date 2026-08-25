@@ -2,9 +2,10 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 /**
- * ReachInbox Engine Configuration Interface
- * Defines all environment-backed runtime parameters, rate-limit thresholds,
- * and security credentials required by the distributed scheduler.
+ * System Configuration Interface
+ *
+ * Centralizes all environment-backed runtime parameters so they're
+ * validated once at startup rather than scattered across individual modules.
  */
 export interface SystemRuntimeConfiguration {
   readonly serverPort: number;

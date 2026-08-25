@@ -4,30 +4,38 @@
  * SentView -- Table of delivered and failed email dispatch history.
  *
  * Columns: Recipient, Subject, Sender, Sent At, Status, Preview.
- * Supports pagination.
+ * Supports pagination, skeleton loading, and real-time SSE refresh.
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { ExternalLink, MailCheck, Loader2 } from 'lucide-react';
+import { ExternalLink, MailCheck } from 'lucide-react';
 import { useSentEmails } from '@/hooks/use-emails';
 import StatusBadge from '@/components/status-badge';
 import PaginationControls from '@/components/pagination-controls';
 import EmptyState from '@/components/empty-state';
+import { TableSkeleton } from '@/components/skeletons';
 
-export default function SentView() {
+interface SentViewProps {
+  refreshKey?: number;
+}
+
+export default function SentView({ refreshKey }: SentViewProps) {
   const [page, setPage] = useState<number>(1);
   const perPage = 20;
 
-  const { data, total, isLoading } = useSentEmails(page, perPage);
+  const { data, total, isLoading, refetch } = useSentEmails(page, perPage);
   const totalPages = Math.ceil(total / perPage);
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-6 w-6 text-slate-400 animate-spin" />
-      </div>
-    );
+  // Refetch when refreshKey changes (triggered by SSE events)
+  useEffect(() => {
+    if (refreshKey) {
+      refetch();
+    }
+  }, [refreshKey, refetch]);
+
+  if (isLoading && data.length === 0) {
+    return <TableSkeleton columns={6} rows={5} />;
   }
 
   if (data.length === 0) {
@@ -73,7 +81,7 @@ export default function SentView() {
                 const dateValue = job.sent_at || job.updated_at;
                 formattedDate = format(
                   new Date(dateValue),
-                  'MMM d, yyyy HH:mm'
+                  'MMM d, yyyy HH:mm:ss'
                 );
               } catch {
                 formattedDate = '--';

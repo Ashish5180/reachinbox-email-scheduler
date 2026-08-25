@@ -2,32 +2,44 @@
 
 /**
  * AnalyticsView -- Dashboard analytics tab combining time-series chart and heatmap.
+ * Supports skeleton loading states and real-time SSE reactivity.
  */
 
-import { Loader2 } from 'lucide-react';
+import { useEffect } from 'react';
 import { useTimeSeries, useHeatmap } from '@/hooks/use-analytics';
 import TimeSeriesChart from '@/components/time-series-chart';
 import HeatmapGrid from '@/components/heatmap-grid';
+import { AnalyticsChartSkeleton } from '@/components/skeletons';
 
-export default function AnalyticsView() {
+interface AnalyticsViewProps {
+  refreshKey?: number;
+}
+
+export default function AnalyticsView({ refreshKey }: AnalyticsViewProps) {
   const {
     data: timeSeriesData,
     isLoading: tsLoading,
+    refetch: refetchTS,
   } = useTimeSeries();
 
   const {
     data: heatmapData,
     isLoading: hmLoading,
+    refetch: refetchHeatmap,
   } = useHeatmap();
 
-  const isLoading = tsLoading || hmLoading;
+  // Refetch when refreshKey changes (triggered by SSE events)
+  useEffect(() => {
+    if (refreshKey) {
+      refetchTS();
+      refetchHeatmap();
+    }
+  }, [refreshKey, refetchTS, refetchHeatmap]);
+
+  const isLoading = (tsLoading || hmLoading) && timeSeriesData.length === 0;
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-6 w-6 text-slate-400 animate-spin" />
-      </div>
-    );
+    return <AnalyticsChartSkeleton />;
   }
 
   return (

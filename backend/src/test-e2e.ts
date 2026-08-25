@@ -171,7 +171,7 @@ const executeComprehensiveVerificationSuite = async () => {
     // Give worker time to process initial scheduled jobs
     await new Promise((resolve) => setTimeout(resolve, 3500));
 
-    console.log('\n[INFO] [TestRunner] ALL 8 TEST SCENARIOS PASSED WITH ZERO ERRORS. 100% Custom TypeScript Architecture Verified.');
+    console.log('\n[INFO] [TestRunner] All 8 test scenarios passed successfully.');
   } catch (testExecutionError) {
     console.error('[ERROR] [TestRunner] Test suite execution failed:', testExecutionError);
     process.exitCode = 1;
