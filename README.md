@@ -8,6 +8,8 @@
 
 | Item | Requirement | Implementation & Notes | Status |
 | :--- | :--- | :--- | :--- |
+| **Live Frontend Web App** | Deployed Application | **[reachinbox-email-scheduler-mauve.vercel.app](https://reachinbox-email-scheduler-mauve.vercel.app/)** | Live & Deployed |
+| **Live Backend API** | Production Express Engine | **[reachinbox-email-scheduler-2sw0.onrender.com](https://reachinbox-email-scheduler-2sw0.onrender.com/health)** | Live & Healthy |
 | **Repository Visibility** | Private GitHub Repository | Repository is private | Verified |
 | **Reviewer Access** | Collaborator Invites | Access granted to GitHub users: `Mitrajit` and `Yadav036` | Ready for Review |
 | **Backend Setup** | Step-by-step documentation | Full instructions with automated `Makefile` (`make up`, `make test`) | Completed |
