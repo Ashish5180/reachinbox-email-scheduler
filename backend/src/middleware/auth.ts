@@ -31,6 +31,11 @@ export const authenticateClientRequest: RequestHandler = (
       bearerToken = req.cookies.token;
     }
 
+    // Fallback to query parameter (required for EventSource / SSE since browser EventSource API does not support custom headers)
+    if (!bearerToken && req.query?.token && typeof req.query.token === 'string') {
+      bearerToken = req.query.token;
+    }
+
     if (!bearerToken) {
       res.status(401).json({
         error: 'Authentication Required',

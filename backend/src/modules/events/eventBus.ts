@@ -60,7 +60,7 @@ class OutreachTelemetryEventBus extends EventEmitter {
     // 1. Emit internal event for server-side observers
     this.emit('telemetry', event);
 
-    const formattedSsePayload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+    const formattedSsePayload = `data: ${JSON.stringify(event)}\n\n`;
 
     // 2. User-isolated transmission (Tenant Privacy)
     if (event.userId && this.activeClientStreams.has(event.userId)) {
